@@ -660,9 +660,7 @@ plot_cits_cab_colours <- function(cits_model,
   return(p)
 }
 
-#collect paths - save your own paths to a file called paths.R that is ignored by git (.gitignore) 
-
-source("../paths.R")
+#save your own paths to a file called paths.R that is ignored by git (.gitignore) 
 
 #set working directory 
 
