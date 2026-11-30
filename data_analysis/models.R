@@ -149,12 +149,18 @@ fit_cits_model <- function(df, outcome_var = "hiv_test",
   }
   
   #Add fitted values + pointwise CI for mean (link-scale SE)
+  #Add in rates per 1000 for plot
   pred <- stats::predict(model, type = "link", se.fit = TRUE)
   df_filtered <- df_filtered %>%
     dplyr::mutate(
       yhat = exp(pred$fit),
       yhat_lower = exp(pred$fit - 1.96 * pred$se.fit),
-      yhat_upper = exp(pred$fit + 1.96 * pred$se.fit)
+      yhat_upper = exp(pred$fit + 1.96 * pred$se.fit),
+      
+      observed_rate = .data[[outcome_var]] / .data[[exposure_var]] * 1000,
+      yhat_rate = yhat / .data[[exposure_var]] * 1000,
+      yhat_rate_lower = yhat_lower / .data[[exposure_var]] * 1000,
+      yhat_rate_upper = yhat_upper / .data[[exposure_var]] * 1000
     )
   
   if (display) {
@@ -319,6 +325,9 @@ generate_counterfactual <- function(df, model,
   eta_cf_post <- as.numeric(X_cf %*% beta) + offset_vec #counterfactual linear predictor
   cf_post     <- exp(eta_cf_post)
   
+  exposure_post <- post$population 
+  cf_rate <- cf_post / exposure_post * 1000
+  
   y_obs      <- post[[outcome_var]] #extract observed counts
   weeks_post <- nrow(post) #used for calculating annualised/weekly differences
   
@@ -389,13 +398,17 @@ generate_counterfactual <- function(df, model,
   ci_avg_weekly   <- ci(average_weekly_difference, se_avg_weekly_diff)
   
   #join per-week counterfactual back into the data using the row ids we made earlier
-  cf_tbl <- dplyr::tibble(.row_id = post$.row_id, cf = cf_post)
+  cf_tbl <- dplyr::tibble(.row_id = post$.row_id, 
+                          cf = cf_post,
+                          cf_rate = cf_rate)
   
   #add cf back into the original data, makes it easier to plot 
+  #also add in cf rate
   out <- df2 |>
     dplyr::left_join(cf_tbl, by = ".row_id") |>
     dplyr::mutate(
       cf = dplyr::if_else(.data[[group_var]] == group_name & .data[[period_var]] == 1, cf, NA_real_),
+      cf_rate = dplyr::if_else(.data[[group_var]] == group_name & .data[[period_var]] ==1, cf_rate, NA_real_),
       cf_diff = dplyr::if_else(.data[[group_var]] == group_name & .data[[period_var]] == 1,
                                .data[[outcome_var]] - cf, NA_real_)
     ) |>
@@ -450,6 +463,7 @@ generate_counterfactual <- function(df, model,
 #create a standardised CITS plot, including the counterfactual line for Bristol ACHC
 #can save the plot if desired with own filename, overwrite protection. you also can scale it
 #height and width are in inches by default 
+#can now plot rate instead
 
 plot_cits <- function(cits_model,
                       outcome_var = "hiv_test",       
@@ -461,9 +475,33 @@ plot_cits <- function(cits_model,
                       overwrite = FALSE,
                       width = 10,
                       height = 6,
-                      dpi = 300) {
+                      dpi = 300,
+                      plot_scale = c("count", "rate")) {
   
   df_plot <- cits_model$data
+  
+  #check to make sure scale argument matches
+  plot_scale <- match.arg(plot_scale)
+  
+  if (plot_scale == "count") {
+    
+    y_var <- outcome_var
+    fitted_var <- "yhat"
+    lower_var <- "yhat_lower"
+    upper_var <- "yhat_upper"
+    cf_var <- "cf"
+    y_lab <- paste0(outcome_label,  " (count)")
+    
+  } else {
+    
+    y_var <- "observed_rate"
+    fitted_var <- "yhat_rate"
+    lower_var <-"yhat_rate_lower"
+    upper_var <- "yhat_rate_upper"
+    cf_var <- "cf_rate"
+    y_lab <- paste0(outcome_label, " rate per 1000")
+    
+  }
   
   # Dynamically extract the group variable
   df_plot <- df_plot %>%
@@ -475,19 +513,30 @@ plot_cits <- function(cits_model,
     filter(group == "Bristol ACHC", !is.na(cf))
   
   # Build plot
-  p <- ggplot(df_plot, aes(x = time, y = .data[[outcome_var]], color = group)) +
+  p <- ggplot(df_plot, 
+              aes(x = time, 
+                  y = .data[[y_var]], 
+                  color = group)) +
     geom_point(alpha = 0.5)+
-    geom_ribbon(aes(ymin = yhat_lower, ymax = yhat_upper, fill = group),
+    geom_ribbon(aes(ymin = .data[[lower_var]], 
+                    ymax = .data[[upper_var]], 
+                    fill = group),
                 alpha = 0.2, color = NA) +
-    geom_line(aes(y = yhat), size = 1.2) +
+    geom_line(aes(y = .data[[fitted_var]]), 
+              size = 1.2) +
     geom_line(data = cf_data,
-              aes(y = cf), linetype = "solid", color = "grey40", size = 1) +
-    geom_vline(xintercept = 0, linetype = "dashed", color = "black") +
+              aes(y = .data[[cf_var]]), 
+              linetype = "solid", 
+              color = "grey40", 
+              size = 1) +
+    geom_vline(xintercept = 0, 
+               linetype = "dashed", 
+               color = "black") +
     labs(
       #title = paste("Observed vs Predicted", outcome_label, "Over Time"),
       #subtitle = "Dashed line = CAB interventions (Week of April 25, 2022)\nDotted line = counterfactual prediction for Bristol ACHC",
       x = "Weeks Since Intervention",
-      y = paste0(outcome_label, " (count)"),
+      y = y_lab,
       color = "Group",
       fill = "Group"
     ) +
@@ -506,7 +555,8 @@ plot_cits <- function(cits_model,
   return(p)
 }
 
-
+#Chosen not to modify this for the rate scale, since this was used in 
+#a public presentation
 plot_cits_cab_colours <- function(cits_model,
                       outcome_var = "hiv_test",     
                       outcome_label = "HIV tests",    
@@ -775,7 +825,8 @@ for (period_name in names(followups)) {
           outcome_name,
           ".png"
         ),
-        overwrite = TRUE
+        overwrite = TRUE,
+        plot_scale = "rate"
       )
       
       print(p)
