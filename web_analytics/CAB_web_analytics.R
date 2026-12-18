@@ -132,11 +132,6 @@ ga_clean <- ga_raw %>%
   #exclude auto‑detected crawlers
   filter(is.na(deviceCategory) | deviceCategory != "crawlers")
 
-library(dplyr)
-library(stringr)
-library(tibble)
-
-
 #filter to UK only
 ga_uk <- ga_clean %>%
   filter(country == "United Kingdom")
