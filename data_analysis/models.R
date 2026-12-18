@@ -464,6 +464,7 @@ generate_counterfactual <- function(df, model,
 #can save the plot if desired with own filename, overwrite protection. you also can scale it
 #height and width are in inches by default 
 #can now plot rate instead
+#refactored to add in presentation colour scheme and induce the y axis to start at 0
 
 plot_cits <- function(cits_model,
                       outcome_var = "hiv_test",       
@@ -476,12 +477,14 @@ plot_cits <- function(cits_model,
                       width = 10,
                       height = 6,
                       dpi = 300,
-                      plot_scale = c("count", "rate")) {
+                      plot_scale = c("count", "rate"),
+                      colour_scheme = c("publication", "presentation")) {
   
   df_plot <- cits_model$data
   
-  #check to make sure scale argument matches
+  #check to make sure scale x colour scheme argument matches
   plot_scale <- match.arg(plot_scale)
+  colour_scheme <- match.arg(colour_scheme)
   
   if (plot_scale == "count") {
     
@@ -503,6 +506,23 @@ plot_cits <- function(cits_model,
     
   }
   
+  #set colours for colour schemes
+  if (colour_scheme == "publication") {
+    
+    cf_colour <- "grey40"
+    intervention_colour <- "black"
+    ribbon_alpha <- 0.2
+    fitted_linewidth <- 1.2
+    
+  } else {
+    
+    cf_colour <- "grey70"
+    intervention_colour <- "white"
+    ribbon_alpha <- 0.3
+    fitted_linewidth <- 1.4
+    
+  }
+  
   # Dynamically extract the group variable
   df_plot <- df_plot %>%
     mutate(group = .data[[group_var]]) %>%
@@ -521,17 +541,17 @@ plot_cits <- function(cits_model,
     geom_ribbon(aes(ymin = .data[[lower_var]], 
                     ymax = .data[[upper_var]], 
                     fill = group),
-                alpha = 0.2, color = NA) +
+                alpha = ribbon_alpha, color = NA) +
     geom_line(aes(y = .data[[fitted_var]]), 
-              size = 1.2) +
+              size = fitted_linewidth) +
     geom_line(data = cf_data,
               aes(y = .data[[cf_var]]), 
               linetype = "solid", 
-              color = "grey40", 
-              size = 1) +
+              linewidth = 1,
+              colour = cf_colour) +
     geom_vline(xintercept = 0, 
-               linetype = "dashed", 
-               color = "black") +
+               linetype = "dashed",
+               colour = intervention_colour) +
     labs(
       #title = paste("Observed vs Predicted", outcome_label, "Over Time"),
       #subtitle = "Dashed line = CAB interventions (Week of April 25, 2022)\nDotted line = counterfactual prediction for Bristol ACHC",
@@ -541,119 +561,66 @@ plot_cits <- function(cits_model,
       fill = "Group"
     ) +
     facet_wrap(~ group, scales = "free_y") +
-    theme_minimal()
-  
-  # Save plot if requested
-  if (save_plot) {
-    if (file.exists(filename) && !overwrite) {
-      warning(paste("File", filename, "already exists. Set overwrite = TRUE to replace it."))
-    } else {
-      ggsave(filename, plot = p, width = width, height = height, dpi = dpi)
-    }
-  }
-  
-  return(p)
-}
-
-#Chosen not to modify this for the rate scale, since this was used in 
-#a public presentation
-plot_cits_cab_colours <- function(cits_model,
-                      outcome_var = "hiv_test",     
-                      outcome_label = "HIV tests",    
-                      group_var = "group_bristol",
-                      groups_to_include = c("Bristol ACHC", "Bristol non ACHC"),
-                      save_plot = FALSE,
-                      filename = "./subdirectory/plots/cits_plot.png",
-                      overwrite = FALSE,
-                      width = 10,
-                      height = 6,
-                      dpi = 300) {
-  
-  df_plot <- cits_model$data
-  
-  # Dynamically extract the group variable
-  df_plot <- df_plot %>%
-    mutate(group = .data[[group_var]]) %>%
-    filter(group %in% groups_to_include)
-  
-  # Counterfactual line only for Bristol ACHC
-  cf_data <- df_plot %>%
-    filter(group == "Bristol ACHC", !is.na(cf))
-  
-  # Build plot
-  p <- ggplot(
-    df_plot,
-    aes(x = time,
-        y = .data[[outcome_var]],
-        color = group)
-  ) +
-    geom_point(alpha = 0.5) +
-    geom_ribbon(
-      aes(ymin = yhat_lower,
-          ymax = yhat_upper,
-          fill = group),
-      alpha = 0.3,
-      color = NA
-    ) +
-    geom_line(aes(y = yhat), linewidth = 1.4) +
-    geom_line(
-      data = cf_data,
-      aes(y = cf),
-      color = "grey70",
-      linewidth = 1,
-      linetype = "solid"
-    ) +
-    geom_vline(
-      xintercept = 0,
-      linetype = "dashed",
-      color = "white"
-    ) +
-    scale_color_manual(
-      values = c(
-        "Bristol ACHC" = "#F7D708",     # CAB yellow
-        "Bristol non ACHC" = "#C81E3A" # CAB red
-      )
-    ) +
-    scale_fill_manual(
-      values = c(
+    scale_y_continuous(limits = c(0, NA),
+                                         expand = expansion(mult = c(0, 0.05)))
+    #new colour schemes
+    if (colour_scheme == "publication"){
+      
+      p <- p +
+          geom_blank() +
+          theme_minimal() +
+          theme(
+            legend.position = "right"
+          )
+        
+    } else if (colour_scheme == "presentation") {
+      
+      cab_colours <- c(
         "Bristol ACHC" = "#F7D708",
         "Bristol non ACHC" = "#C81E3A"
       )
-    ) +
-    labs(
-      x = "Weeks Since Intervention",
-      y = paste0(outcome_label, " (count)")
-    ) +
-    facet_wrap(~group, scales = "free_y") +
-    theme_minimal() +
-    theme(
-      panel.background = element_rect(fill = "black", colour = NA),
-      plot.background = element_rect(fill = "black", colour = NA),
       
-      strip.background = element_rect(fill = "black", colour = NA),
-      strip.text = element_text(
-        colour = "white",
-        face = "bold",
-        size = 12
-      ),
+      p <- p +
+        scale_colour_manual(values = cab_colours) +
+        scale_fill_manual(values = cab_colours) +
+        theme_minimal()+
+        theme(
+          panel.background = element_rect(
+            fill = "black",
+            colour = NA),
+          plot.background = element_rect(
+            fill = "black",
+            colour = NA),
+          strip.background = element_rect(
+            fill = "black",
+            colour = NA),
+          strip.text = element_text(
+            colour = "white",
+            face = "bold",
+            size = 12),
+          panel.grid.major = element_line(
+            colour = "grey20"),
+          panel.grid.minor = element_blank(),
+          axis.text = element_text(colour = "white"),
+          axis.title = element_text(colour = "white"),
+          plot.title = element_text(colour = "white"),
+          plot.subtitle = element_text(colour = "white"),
+          legend.position = "none")
       
-      panel.grid.major = element_line(colour = "grey20"),
-      panel.grid.minor = element_blank(),
-      
-      axis.text = element_text(colour = "white"),
-      axis.title = element_text(colour = "white"),
-      plot.title = element_text(colour = "white"),
-      plot.subtitle = element_text(colour = "white"),
-      
-      legend.position = "none"
-    )
+    }
+
   
   # Save plot if requested
   if (save_plot) {
     if (file.exists(filename) && !overwrite) {
       warning(paste("File", filename, "already exists. Set overwrite = TRUE to replace it."))
     } else {
-      ggsave(filename, plot = p, width = width, height = height, dpi = dpi)
+      ggsave(filename, 
+             plot = p, 
+             width = width, 
+             height = height, 
+             dpi = dpi,
+             bg = if (colour_scheme == "presentation") "black" else "white") 
     }
   }
   
@@ -824,15 +791,16 @@ for (period_name in names(followups)) {
           ".png"
         ),
         overwrite = TRUE,
-        plot_scale = "rate"
+        plot_scale = "rate",
+        colour_scheme = "publication"
       )
       
       print(p)
       
       #tidy and save model specs and summary
-      
+
       tidy_df <- broom::tidy(cits_out$model)
-      
+
       #write results of model
       write.csv(
         tidy_df,
@@ -847,7 +815,7 @@ for (period_name in names(followups)) {
         ),
         row.names = FALSE
       )
-      
+
       #write counterfactual summary tables
       write.csv(
         cits_out$summary_table,
@@ -862,8 +830,8 @@ for (period_name in names(followups)) {
         ),
         row.names = FALSE
       )
-      
-      #write fisher exact test results 
+
+      #write fisher exact test results
       write.csv(
         as.data.frame(fisher_out$table_df),
         paste0(
